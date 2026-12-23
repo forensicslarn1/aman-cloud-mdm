@@ -1,0 +1,28 @@
+project_id = "aman-cloud-mdm"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "storage", "graphql_public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54322
+major_version = 15
+
+# Device-facing Edge Functions authenticate via opaque enrollment tokens or
+# per-device SHA-256-hashed bearer tokens rather than Supabase user JWTs.
+# Setting verify_jwt = false allows requests to reach each function's own
+# authentication handler.
+[functions.device-enroll]
+verify_jwt = false
+
+[functions.device-sync]
+verify_jwt = false
+
+[functions.device-report]
+verify_jwt = false
+
+[functions.apps-manifest]
+verify_jwt = false
