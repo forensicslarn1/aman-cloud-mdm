@@ -48,7 +48,7 @@ jobs:
 
       - name: Deploy Edge Functions
         run: |
-          supabase functions deploy device-enroll --no-verify-jwt
-          supabase functions deploy device-sync --no-verify-jwt
-          supabase functions deploy device-report --no-verify-jwt
-          supabase functions deploy apps-manifest --no-verify-jwt
+          supabase functions deploy device-enroll --no-verify-jwt --yes
+          supabase functions deploy device-sync --no-verify-jwt --yes
+          supabase functions deploy device-report --no-verify-jwt --yes
+          supabase functions deploy apps-manifest --no-verify-jwt --yes
