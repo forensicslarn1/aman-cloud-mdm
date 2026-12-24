@@ -1,0 +1,21 @@
+<resources>
+    <!-- Light theme for MDM Agent -->
+    <style name="Theme.MDM.Light" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <!-- Primary color -->
+        <item name="colorPrimary">#3B82F6</item>
+        <item name="colorPrimaryContainer">#E0F2FE</item>
+        <item name="colorOnPrimary">#0F172A</item>
+        <!-- Secondary color -->
+        <item name="colorSecondary">#10B981</item>
+        <item name="colorSecondaryContainer">#DCFCE7</item>
+        <item name="colorOnSecondary">#0F172A</item>
+        <!-- Background -->
+        <item name="android:windowBackground">#F8FAFC</item>
+        <!-- Text -->
+        <item name="android:textColor">#0F172A</item>
+        <item name="android:textColorSecondary">#64748B</item>
+        <!-- Card -->
+        <item name="colorSurface">#FFFFFF</item>
+        <item name="colorOnSurface">#0F172A</item>
+    </style>
+</resources>

@@ -1,0 +1,44 @@
+<resources>
+    <string name="app_name">وكيل MDM aman</string>
+
+    <!-- Enrollment -->
+    <string name="enrollment_status_not_enrolled">لا مسجل كمالك Owner</string>
+    <string name="enrollment_status_active">مالك الجهاز نشط – رمز: $deviceToken</string>
+    <string name="enrollment_title">تسجيل الجهاز</string>
+    <string name="enrollment_prompt"> أدخل رمز التسجيل الذي تم توفيره من قبل المشرف</string>
+    <string name="enrollment_submit">تسجيل</string>
+    <string name="enrollment_cancel">إلغاء</string>
+    <string name="enrollment_already_enrolled">已注册</string>
+
+    <!-- Sync -->
+    <string name="sync_now">مزامنة الآن</string>
+    <string name="sync_disabled">معطل</string>
+    <string name="sync_syncing">جاري المزامنة…</string>
+    <string name="sync_success">تمت المزامنة بنجاح</string>
+    <string name="sync_failed">فشل المزامنة</string>
+
+    <!-- Actions -->
+    <string name="action_enroll">تسجيل</string>
+    <string name="action_sync_now">مزامنة الآن</string>
+
+    <!-- Toast messages -->
+    <string name="toast_enrollment_success">نجح التسجيل</string>
+    <string name="toast_enrollment_failed">فشل التسجيل</string>
+    <string name="toast_sync_success">نجحت المزامنة</string>
+    <string name="toast_sync_failed">فشل المزامنة</string>
+    <string name="toast_no_internet">لا توجد اتصال بالإنترنت</string>
+    <string name="toast_enrollment_token_required">يتطلب رمز تسجيل</string>
+
+    <!-- Device info -->
+    <string name="device_owner_active">مالك الجهاز: نشط</string>
+    <string name="device_owner_not_enrolled">مالك الجهاز: غير مسجل</string>
+
+    <!-- Language strings -->
+    <string name="language_english">English</string>
+    <string name="language_arabic">العربية</string>
+
+    <!-- Theme colors -->
+    <color name="mdm_light_background">#F8FAFC</color>
+    <color name="mdm_light_on_background">#0F172A</color>
+    <color name="mdm_accent_blue">#3B82F6</color>
+</resources>

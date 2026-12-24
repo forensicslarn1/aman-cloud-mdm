@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<device-admin>
+    <uses-policies>
+        <admin-flag>USES_ADMIN_DEVICE_OWNERSHIP</admin-flag>
+        <admin-flag>CONFIGURE_DEVICE_POLICY</admin-flag>
+        <admin-flag>WIPES_DEVICE</admin-flag>
+        <admin-flag>LOCK_DEVICE</admin-flag>
+        <admin-flag>ADMINISTRATOR_RESET</admin-flag>
+        <admin-flag>CONFIGURE_WIFI</admin-flag>
+        <admin-flag>MANAGE_USERS</admin-flag>
+        <admin-flag>CONFIGURE_BLUETOOTH</admin-flag>
+        <admin-flag>SET_WALLPAPER</admin-flag>
+        <admin-flag>SET_NFC_SHARING_NAME</admin-flag>
+    </uses-policies>
+</device-admin>

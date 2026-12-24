@@ -1,0 +1,44 @@
+<resources>
+    <string name="app_name">Aman MDM Agent</string>
+
+    <!-- Enrollment -->
+    <string name="enrollment_status_not_enrolled">Not enrolled as Device Owner</string>
+    <string name="enrollment_status_active">Device Owner active – token: $deviceToken</string>
+    <string name="enrollment_title">Device Enrollment</string>
+    <string name="enrollment_prompt">Enter the enrollment token provided by your administrator</string>
+    <string name="enrollment_submit">Enroll</string>
+    <string name="enrollment_cancel">Cancel</string>
+    <string name="enrollment_already_enrolled">Already enrolled</string>
+
+    <!-- Sync -->
+    <string name="sync_now">Sync Now</string>
+    <string name="sync_disabled">Sync disabled</string>
+    <string name="sync_syncing">Syncing…</string>
+    <string name="sync_success">Sync successful</string>
+    <string name="sync_failed">Sync failed</string>
+
+    <!-- Actions -->
+    <string name="action_enroll">Enroll</string>
+    <string name="action_sync_now">Sync Now</string>
+
+    <!-- Toast messages -->
+    <string name="toast_enrollment_success">Enrollment successful</string>
+    <string name="toast_enrollment_failed">Enrollment failed</string>
+    <string name="toast_sync_success">Sync successful</string>
+    <string name="toast_sync_failed">Sync failed</string>
+    <string name="toast_no_internet">No internet connection</string>
+    <string name="toast_enrollment_token_required">Enrollment token required</string>
+
+    <!-- Device info -->
+    <string name="device_owner_active">Device Owner: Active</string>
+    <string name="device_owner_not_enrolled">Device Owner: Not enrolled</string>
+
+    <!-- Language strings -->
+    <string name="language_english">English</string>
+    <string name="language_arabic">Arabic</string>
+
+    <!-- Theme colors -->
+    <color name="mdm_light_background">#F8FAFC</color>
+    <color name="mdm_light_on_background">#0F172A</color>
+    <color name="mdm_accent_blue">#3B82F6</color>
+</resources>

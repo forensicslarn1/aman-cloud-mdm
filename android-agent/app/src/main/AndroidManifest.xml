@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.aman.mdm.agent">
+
+    <uses-permission android:name="android.permission.ACCESS_FIRST_USE_FULL_PROFILE" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.BLUETOOTH" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.RESTART_PACKAGES" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.DUMP" />
+    <uses-permission android:name="android.permission.BATTERY_STATS" />
+    <uses-permission android:name="android.permission.MANAGE_DEVICE_ADMIN" />
+    <uses-permission android:name="android.permission.INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.WIPE_DATA" />
+
+    <application
+        android:allowBackup="true"
+        android:enableRecoverableException="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:theme="@style/Theme.MDM.Light">
+
+        <activity
+            android:name=".ui.MainActivity"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Device Admin Receiver for Device Owner provisioning -->
+        <receiver
+            android:name="com.aman.mdm.agent.admin.AmanDeviceAdminReceiver"
+            android:label="@string/app_name"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.app.device_admin" />
+                <action android:name="android.intent.action.PROFILE_PROVISIONING_COMPLETE" />
+            </intent-filter>
+
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/device_admin_receiver" />
+            <meta-data
+                android:name="android.app.extra.PROVISIONING_DEVICE_ADMIN_COMPONENT"
+                android:value="com.aman.mdm.agent.admin.AmanDeviceAdminReceiver" />
+            <meta-data
+                android:name="android.app.extra.PROVISIONING_DEVICE_ADMIN_SKIP_ENROLLMENT_CHECK"
+                android:value="true" />
+            <meta-data
+                android:name="android.app.extra.PROVISIONING_IGNORE_SECURITY_UPDATE"
+                android:value="true" />
+            <meta-data
+                android:name="android.app.extra.PROVISIONING QR_CODE"
+                android:value="true" />
+            <meta-data
+                android:name="android.app.extra.SKIP_ENROLLMENT_UI"
+                android:value="true" />
+        </receiver>
+
+        <!-- Boot Completed Receiver for starting sync after reboot -->
+        <receiver
+            android:name="com.aman.mdm.agent.work.BootCompletedReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWER_ON" />
+            </intent-filter>
+        </receiver>
+
+    </application>
+
+</manifest>
