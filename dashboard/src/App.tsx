@@ -1,52 +1,43 @@
-import { isSupabaseConfigured } from "./lib/supabase";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { I18nProvider } from "./lib/i18n";
+import { AuthProvider } from "./contexts/AuthContext";
+import { ProtectedRoute } from "./components/ProtectedRoute";
+import { Layout } from "./components/Layout";
+import { LoginPage } from "./pages/LoginPage";
+import { DevicesPage } from "./pages/DevicesPage";
+import { EnrollmentTokensPage } from "./pages/EnrollmentTokensPage";
+import { PoliciesPage } from "./pages/PoliciesPage";
+import { CommandsPage } from "./pages/CommandsPage";
+import { AppsPage } from "./pages/AppsPage";
 
 export function App() {
   return (
-    <main className="shell">
-      <header className="header">
-        <h1>aman-cloud-mdm</h1>
-        <p>Enterprise Android MDM Console — Phase 1 Scaffold</p>
-      </header>
-
-      <section className="card">
-        <h2>Backend Configuration</h2>
-        {isSupabaseConfigured ? (
-          <p className="status status-ok">
-            Supabase environment variables are configured. Authentication and
-            fleet management views will connect to this project.
-          </p>
-        ) : (
-          <p className="status status-warn">
-            Missing required environment variables:{" "}
-            <code>VITE_SUPABASE_URL</code> and{" "}
-            <code>VITE_SUPABASE_ANON_KEY</code>. Configure them in Vercel or a
-            local <code>.env</code> file before running console views.
-          </p>
-        )}
-      </section>
-
-      <section className="card">
-        <h2>Deployed Backend Modules</h2>
-        <ul>
-          <li>
-            <code>device-enroll</code> — one-time token validation and device
-            registration
-          </li>
-          <li>
-            <code>device-sync</code> — active policy delivery and command queue
-            claim
-          </li>
-          <li>
-            <code>device-report</code> — telemetry, command results, and{" "}
-            <code>security_state</code> ingestion
-          </li>
-          <li>
-            <code>apps-manifest</code> — active APK manifest with HTTPS URL and{" "}
-            <code>sha256</code>
-          </li>
-        </ul>
-      </section>
-    </main>
+    <I18nProvider>
+      <AuthProvider>
+        <BrowserRouter>
+          <Routes>
+            <Route path="/login" element={<LoginPage />} />
+            <Route
+              path="/*"
+              element={
+                <ProtectedRoute>
+                  <Layout>
+                    <Routes>
+                      <Route path="/" element={<DevicesPage />} />
+                      <Route path="/tokens" element={<EnrollmentTokensPage />} />
+                      <Route path="/policies" element={<PoliciesPage />} />
+                      <Route path="/commands" element={<CommandsPage />} />
+                      <Route path="/apps" element={<AppsPage />} />
+                      <Route path="*" element={<Navigate to="/" replace />} />
+                    </Routes>
+                  </Layout>
+                </ProtectedRoute>
+              }
+            />
+          </Routes>
+        </BrowserRouter>
+      </AuthProvider>
+    </I18nProvider>
   );
 }
 
