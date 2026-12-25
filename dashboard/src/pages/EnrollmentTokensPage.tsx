@@ -13,7 +13,7 @@ import {
   QrCode as QrCodeIcon,
 } from "lucide-react";
 import { supabase, supabaseUrl } from "../lib/supabase";
-import { generateEnrollmentToken, sha256Hex } from "../lib/crypto";
+import { generateEnrollmentToken, sha256Hex, hexSha256ToBase64Url } from "../lib/crypto";
 import { formatDateTime, getSupabaseErrorMessage } from "../lib/format";
 import { useAuth } from "../contexts/AuthContext";
 import { useI18n } from "../lib/i18n";
@@ -58,6 +58,7 @@ export function EnrollmentTokensPage() {
 
   const [bundle, setBundle] = useState<ProvisioningBundle | null>(null);
   const [copiedField, setCopiedField] = useState<"token" | "json" | null>(null);
+  const [viewMode, setViewMode] = useState<"android" | "json">("android");
 
   const fetchData = useCallback(async () => {
     if (!supabase) return;
@@ -133,37 +134,68 @@ export function EnrollmentTokensPage() {
       }
 
       const selectedApp = apps.find((a) => a.id === selectedAppId) ?? null;
-      const qrPayload = {
-        server_url: supabaseUrl,
-        endpoints: {
-          enroll: `${supabaseUrl}/functions/v1/device-enroll`,
-          sync: `${supabaseUrl}/functions/v1/device-sync`,
-          report: `${supabaseUrl}/functions/v1/device-report`,
-          apps_manifest: `${supabaseUrl}/functions/v1/apps-manifest`,
-        },
-        enrollment_token: rawToken,
-        expires_at: expiresAt,
-        apk: selectedApp
-          ? {
-              package_name: selectedApp.package_name,
-              version_name: selectedApp.version_name,
-              version_code: selectedApp.version_code,
-              download_url: selectedApp.download_url,
-              sha256: selectedApp.sha256,
-            }
-          : null,
-      };
 
-      const payloadJson = JSON.stringify(qrPayload, null, 2);
-      const qrDataUrl = await QRCode.toDataURL(JSON.stringify(qrPayload), {
-        width: 320,
-        margin: 2,
-        errorCorrectionLevel: "M",
-        color: {
-          dark: "#0F172A",
-          light: "#FFFFFF",
-        },
-      });
+      // Build the QR payload based on whether an APK is selected
+      let qrPayload: any;
+      let payloadJson: string;
+
+      if (selectedApp) {
+        // Android Device Owner provisioning QR payload with APK checksum
+        const apkChecksum = hexSha256ToBase64Url(selectedApp.sha256);
+        qrPayload = {
+          // Android Device Admin Component Name
+          "android.app.extra.PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME":
+            `${selectedApp.package_name}/com.aman.mdm.agent.admin.AmanDeviceAdminReceiver`,
+          // APK download location
+          "android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION":
+            selectedApp.download_url,
+          // APK SHA-256 checksum (URL-safe Base64)
+          "android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_CHECKSUM": apkChecksum,
+          // Leave all system apps enabled
+          "android.app.extra.PROVISIONING_LEAVE_ALL_SYSTEM_APPS_ENABLED": true,
+          // Do not skip encryption
+          "android.app.extra.PROVISIONING_SKIP_ENCRYPTION": false,
+          // Admin extras bundle
+          "android.app.extra.PROVISIONING_ADMIN_EXTRAS_BUNDLE": {
+            server_url: supabaseUrl,
+            enrollment_token: rawToken,
+            enroll_url: `${supabaseUrl}/functions/v1/device-enroll`,
+          },
+          // Backward-compatible payload fields
+          server_url: supabaseUrl,
+          endpoints: {
+            enroll: `${supabaseUrl}/functions/v1/device-enroll`,
+            sync: `${supabaseUrl}/functions/v1/device-sync`,
+            report: `${supabaseUrl}/functions/v1/device-report`,
+            apps_manifest: `${supabaseUrl}/functions/v1/apps-manifest`,
+          },
+          enrollment_token: rawToken,
+          expires_at: expiresAt,
+          apk: {
+            package_name: selectedApp.package_name,
+            version_name: selectedApp.version_name,
+            version_code: selectedApp.version_code,
+            download_url: selectedApp.download_url,
+            sha256: selectedApp.sha256,
+          },
+        };
+      } else {
+        // Generic QR payload (no APK)
+        qrPayload = {
+          server_url: supabaseUrl,
+          endpoints: {
+            enroll: `${supabaseUrl}/functions/v1/device-enroll`,
+            sync: `${supabaseUrl}/functions/v1/device-sync`,
+            report: `${supabaseUrl}/functions/v1/device-report`,
+            apps_manifest: `${supabaseUrl}/functions/v1/apps-manifest`,
+          },
+          enrollment_token: rawToken,
+          expires_at: expiresAt,
+          apk: null,
+        };
+      }
+
+      payloadJson = JSON.stringify(qrPayload, null, 2);
 
       setTokens((prev) => [inserted as EnrollmentTokenRow, ...prev]);
       setBundle({
@@ -171,7 +203,7 @@ export function EnrollmentTokensPage() {
         rawToken,
         expiresAt,
         payloadJson,
-        qrDataUrl,
+        qrDataUrl: "",
       });
       setCreateOpen(false);
       setLabel("");
@@ -179,6 +211,22 @@ export function EnrollmentTokensPage() {
       setExpiryHours(24);
       setDefaultPolicyId("");
       setSelectedAppId("");
+
+      // Generate QR code from the payload
+      try {
+        const qrDataUrl = await QRCode.toDataURL(JSON.stringify(qrPayload), {
+          width: 320,
+          margin: 2,
+          errorCorrectionLevel: "M",
+          color: {
+            dark: "#0F172A",
+            light: "#FFFFFF",
+          },
+        });
+        setBundle((prev) => ({ ...prev, qrDataUrl }));
+      } catch (qrErr) {
+        console.error("QR generation failed", qrErr);
+      }
     } catch (err) {
       setError(getSupabaseErrorMessage(err));
     } finally {
@@ -565,46 +613,103 @@ export function EnrollmentTokensPage() {
               </div>
             </div>
 
+            {/* View Mode Toggle */}
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-slate-500">
-                {t("Raw Enrollment Token (shown once)", "الرمز الأصلي (يظهر مرة واحدة)")}
-              </label>
-              <code
-                dir="ltr"
-                className="block w-full overflow-x-auto rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 font-mono text-xs text-amber-950 select-all"
-              >
-                {bundle.rawToken}
-              </code>
+              <div className="flex gap-2">
+                <label
+                  className={viewMode === "android"
+                    ? "inline-flex items-center gap-2 rounded border border-primary px-3 py-1.5 text-xs font-medium text-primary"
+                    : "inline-flex items-center gap-2 rounded border border-slate-400 px-3 py-1.5 text-xs text-slate-600"}
+                >
+                  <input
+                    type="radio"
+                    name="view-mode"
+                    value="android"
+                    checked={viewMode === "android"}
+                    onChange={() => setViewMode("android")}
+                    className="hidden"
+                  />
+                  {t("Android Provisioning", "Android provisioning")}
+                </label>
+                <label
+                  className={viewMode === "json"
+                    ? "inline-flex items-center gap-2 rounded border border-primary px-3 py-1.5 text-xs font-medium text-primary"
+                    : "inline-flex items-center gap-2 rounded border border-slate-400 px-3 py-1.5 text-xs text-slate-600"}
+                >
+                  <input
+                    type="radio"
+                    name="view-mode"
+                    value="json"
+                    checked={viewMode === "json"}
+                    onChange={() => setViewMode("json")}
+                    className="hidden"
+                  />
+                  {t("Raw JSON", "JSON الخام")}
+                </label>
+              </div>
             </div>
 
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-medium text-slate-500">
-                  {t("Provisioning JSON Payload", "محتوى JSON للتهيئة")}
-                </label>
-                <button
-                  type="button"
-                  onClick={() => void handleCopy(bundle.payloadJson, "json")}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:text-blue-800"
-                >
-                  {copiedField === "json" ? (
-                    <Check className="h-3.5 w-3.5 text-emerald-600" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5" />
-                  )}
-                  <span>
-                    {copiedField === "json"
-                      ? t("Copied JSON", "تم نسخ JSON")
-                      : t("Copy JSON", "نسخ JSON")}
-                  </span>
-                </button>
-              </div>
-              <pre
-                dir="ltr"
-                className="max-h-56 overflow-auto rounded-lg border border-slate-200 bg-slate-50 p-3 font-mono text-xs text-slate-800"
-              >
-                {bundle.payloadJson}
-              </pre>
+              {/* Android Provisioning Payload */}
+              {viewMode === "android" && (
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-slate-500">
+                    {t("Android Provisioning JSON", "JSON Android provisioning")}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopy(bundle.payloadJson, "json")}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:text-blue-800"
+                  >
+                    {copiedField === "json" && viewMode === "android" ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-600" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {copiedField === "json" && viewMode === "android"
+                        ? t("Copied JSON", "تم نسخ JSON")
+                        : t("Copy JSON", "نسخ JSON")}
+                    </span>
+                  </button>
+                  <pre
+                    dir="ltr"
+                    className="max-h-56 overflow-auto rounded-lg border border-slate-200 bg-slate-50 p-3 font-mono text-xs text-slate-800"
+                  >
+                    {bundle.payloadJson}
+                  </pre>
+                </div>
+              )}
+              {/* Raw JSON Payload */}
+              {viewMode === "json" && (
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-slate-500">
+                    {t("Raw JSON Payload", "JSON الخام")}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopy(bundle.payloadJson, "json")}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:text-blue-800"
+                  >
+                    {copiedField === "json" && viewMode === "json" ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-600" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {copiedField === "json" && viewMode === "json"
+                        ? t("Copied JSON", "تم نسخ JSON")
+                        : t("Copy JSON", "نسخ JSON")}
+                    </span>
+                  </button>
+                  <pre
+                    dir="ltr"
+                    className="max-h-56 overflow-auto rounded-lg border border-slate-200 bg-slate-50 p-3 font-mono text-xs text-slate-800"
+                  >
+                    {bundle.payloadJson}
+                  </pre>
+                </div>
+              )}
             </div>
           </div>
         )}

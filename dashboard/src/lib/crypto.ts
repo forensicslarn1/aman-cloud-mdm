@@ -20,5 +20,13 @@ export async function sha256Hex(value: string): Promise<string> {
   return hex;
 }
 
+export function hexSha256ToBase64Url(hex: string): string {
+  // Convert 64-char hex string to raw bytes (32 bytes)
+  const bytes = new Uint8Array(hex.match(/.{2}/g)!.map((byte) => parseInt(byte, 16)));
+  // Encode as URL-safe Base64 and strip trailing padding
+  const binary = String.fromCharCode.apply(null, Array.from(bytes));
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
 export const SHA256_REGEX = /^[0-9a-f]{64}$/i;
 export const HTTPS_URL_REGEX = /^https:\/\/.+/i;
