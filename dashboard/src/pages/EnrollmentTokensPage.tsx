@@ -223,7 +223,7 @@ export function EnrollmentTokensPage() {
             light: "#FFFFFF",
           },
         });
-        setBundle((prev) => ({ ...prev, qrDataUrl }));
+        setBundle((prev) => (prev ? { ...prev, qrDataUrl } : prev));
       } catch (qrErr) {
         console.error("QR generation failed", qrErr);
       }
