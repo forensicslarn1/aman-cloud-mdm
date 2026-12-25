@@ -1,11 +1,10 @@
 package com.aman.mdm.agent.policy
 
 import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
-import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
-import android.os.Build
+import android.media.AudioManager
+import android.os.UserManager
 import android.util.Log
 import com.aman.mdm.agent.storage.SecureStorage
 
@@ -13,152 +12,130 @@ import com.aman.mdm.agent.storage.SecureStorage
  * Real DevicePolicyManager restrictions with safe exception handling.
  * Maps backend policy payload flags to concrete DPC restrictions.
  */
-class PolicyEnforcer(private val ctx: Context, private val dpm: DevicePolicyManager,
-                     private val adminComponent: ComponentName) {
+class PolicyEnforcer(
+    private val ctx: Context,
+    private val dpm: DevicePolicyManager,
+    private val adminComponent: ComponentName
+) {
 
-    private val storage = SecureStorage()
+    val appliedPolicyVersion: Int
+        get() = SecureStorage.getAppliedPolicyVersion(ctx) ?: 0
 
-    private val appliedPolicyVersion: Int
-        get() = storage.getAppliedPolicyVersion(ctx) ?: 0
-    setAppliedPolicyVersion(v: Int) {
-        storage.setAppliedPolicyVersion(ctx, v)
+    fun setAppliedPolicyVersion(version: Int) {
+        SecureStorage.setAppliedPolicyVersion(ctx, version)
     }
 
     /** Apply all restrictions from the active policy payload */
-    fun applyPolicy(payload: Map<String, Any?>) {
+    fun applyPolicy(payload: Map<String, Any?>, version: Int? = null) {
         if (payload.isEmpty()) {
-            Log.w("PolicyEnforcer", "Empty policy payload, nothing to apply")
+            Log.w(TAG, "Empty policy payload, nothing to apply")
             return
         }
 
         try {
-            // Network/pinning restrictions
-            if (payload["block_internet"] == true) {
-                blockInternet()
-            }
-
-            // App installation restrictions
             if (payload["restrict_installations"] == true) {
-                restrictInstallations()
+                restrictInstallations(true)
+            } else if (payload.containsKey("restrict_installations")) {
+                restrictInstallations(false)
             }
 
-            // Camera restrictions
             if (payload["disable_camera"] == true) {
-                disableCamera()
+                setCameraDisabled(true)
+            } else if (payload.containsKey("disable_camera")) {
+                setCameraDisabled(false)
             }
 
-            // Sound/ringer restrictions
             if (payload["force_silent"] == true) {
                 forceSilentMode()
             }
 
-            // Lock screen / password restrictions
             if (payload["force_password"] == true) {
-                forcePasswordPolicy()
+                forcePasswordPolicy(payload)
             }
 
-            // Background process restrictions
-            if (payload["restrict_background"] == true) {
-                restrictBackground processes()
+            if (payload["block_internet"] == true) {
+                Log.d(TAG, "block_internet flag received (full blocking requires VPN/firewall service)")
             }
 
-            Log.i("PolicyEnforcer", "Policy applied successfully (version $appliedPolicyVersion)")
+            if (version != null) {
+                setAppliedPolicyVersion(version)
+            }
+
+            Log.i(TAG, "Policy applied successfully (version $appliedPolicyVersion)")
         } catch (e: SecurityException) {
-            Log.e("PolicyEnforcer", "Security exception applying policy", e)
+            Log.e(TAG, "Security exception applying policy", e)
         } catch (e: Exception) {
-            Log.e("PolicyEnforcer", "Failed to apply policy", e)
+            Log.e(TAG, "Failed to apply policy", e)
         }
     }
 
-    /** Remove all applied policy restrictions */
+    /** Remove applied policy restrictions */
     fun removePolicy() {
+        setCameraDisabled(false)
+        restrictInstallations(false)
         try {
-            // Re-enable camera if disabled
-            try { dpm.setCameraDisabled(adminComponent, false) } catch (_: Exception) {}
-
-            // Reset password quality to null
-            try { dpm.setPasswordQuality(adminComponent, DevicePolicyManager.PASSWORD_QUALITY_UNSPECIFIED) } catch (_: Exception) {}
-
-            Log.i("PolicyEnforcer", "Policy restrictions removed")
+            dpm.setPasswordQuality(adminComponent, DevicePolicyManager.PASSWORD_QUALITY_UNSPECIFIED)
         } catch (e: Exception) {
-            Log.e("PolicyEnforcer", "Failed to remove policy", e)
+            Log.w(TAG, "Could not reset password quality", e)
         }
+        Log.i(TAG, "Policy restrictions removed")
     }
 
-    /** Block internet access by disabling data networks */
-    private fun blockInternet() {
-        // Disable mobile data - use DPC guard if available
+    private fun restrictInstallations(blocked: Boolean) {
         try {
-            // Attempt to set the DPC-guarded network restriction
-            val connectivityMgr = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
-            // Note: Full network blocking requires system UI or VPN service
-            Log.d("PolicyEnforcer", "Internet blocking flag set (may require VPN for full effect)")
-        } catch (e: Exception) {
-            Log.w("PolicyEnforcer", "Could not block internet", e)
-        }
-    }
-
-    /** Restrict installations to only approved apps */
-    private fun restrictInstallations() {
-        try {
-            dpm.setInstallationsBlocked(adminComponent, true)
-            Log.d("PolicyEnforcer", "App installations blocked")
+            if (blocked) {
+                dpm.addUserRestriction(adminComponent, UserManager.DISALLOW_INSTALL_APPS)
+                Log.d(TAG, "App installations blocked")
+            } else {
+                dpm.clearUserRestriction(adminComponent, UserManager.DISALLOW_INSTALL_APPS)
+                Log.d(TAG, "App installations allowed")
+            }
         } catch (e: SecurityException) {
-            Log.w("PolicyEnforcer", "No permission to block installations", e)
+            Log.w(TAG, "No permission to update install restriction", e)
         }
     }
 
-    /** Disable the device camera */
-    private fun disableCamera() {
+    private fun setCameraDisabled(disabled: Boolean) {
         try {
-            dpm.setCameraDisabled(adminComponent, true)
-            Log.d("PolicyEnforcer", "Camera disabled")
+            dpm.setCameraDisabled(adminComponent, disabled)
+            Log.d(TAG, "Camera disabled=$disabled")
         } catch (e: SecurityException) {
-            Log.w("PolicyEnforcer", "No permission to disable camera", e)
+            Log.w(TAG, "No permission to update camera restriction", e)
         }
     }
 
-    /** Force silent mode */
     private fun forceSilentMode() {
         try {
-            val am = ctx.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
-            am.setRingerMode(android.media.AudioManager.RINGER_MODE_SILENT)
-            Log.d("PolicyEnforcer", "Ringer mode set to silent")
+            val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            am.ringerMode = AudioManager.RINGER_MODE_SILENT
+            Log.d(TAG, "Ringer mode set to silent")
         } catch (e: Exception) {
-            Log.w("PolicyEnforcer", "Could not set silent mode", e)
+            Log.w(TAG, "Could not set silent mode", e)
         }
     }
 
-    /** Force password policy (minimum length, complexity, etc.) */
-    private fun forcePasswordPolicy() {
+    @Suppress("DEPRECATION")
+    private fun forcePasswordPolicy(payload: Map<String, Any?>) {
         try {
-            val pwQuality = when {
-                payload.containsKey("password_min_length") -> {
-                    val minLen = payload["password_min_length"] as? Int ?: 4
-                    DevicePolicyManager.PASSWORD_QUALITY_ALPHANUMERIC
-                }
-                else -> DevicePolicyManager.PASSWORD_QUALITY_ALPHANUMERIC
-            }
-            dpm.setPasswordQuality(adminComponent, pwQuality)
-            dpm.setPasswordMinimumLength(adminComponent, payload["password_min_length"] as? Int ?: 4)
-            dpm.setPasswordMinimumUpperCase(adminComponent, payload["password_min_uppercase"] as? Int ?: 1)
-            dpm.setPasswordMinimumLowerCase(adminComponent, payload["password_min_lowercase"] as? Int ?: 1)
-            dpm.setPasswordMinimumNumeric(adminComponent, payload["password_min_numeric"] as? Int ?: 1)
-            dpm.setPasswordExpirationTimeout(adminComponent, payload["password_expiry_days"] as? Int ?: 90 * 24 * 60 * 60 * 1000)
-            Log.d("PolicyEnforcer", "Password policy enforced")
+            val minLen = (payload["password_min_length"] as? Number)?.toInt() ?: 4
+            val minUpper = (payload["password_min_uppercase"] as? Number)?.toInt() ?: 1
+            val minLower = (payload["password_min_lowercase"] as? Number)?.toInt() ?: 1
+            val minNumeric = (payload["password_min_numeric"] as? Number)?.toInt() ?: 1
+            val expiryDays = (payload["password_expiry_days"] as? Number)?.toLong() ?: 90L
+
+            dpm.setPasswordQuality(adminComponent, DevicePolicyManager.PASSWORD_QUALITY_ALPHANUMERIC)
+            dpm.setPasswordMinimumLength(adminComponent, minLen)
+            dpm.setPasswordMinimumUpperCase(adminComponent, minUpper)
+            dpm.setPasswordMinimumLowerCase(adminComponent, minLower)
+            dpm.setPasswordMinimumNumeric(adminComponent, minNumeric)
+            dpm.setPasswordExpirationTimeout(adminComponent, expiryDays * 24L * 60L * 60L * 1000L)
+            Log.d(TAG, "Password policy enforced")
         } catch (e: SecurityException) {
-            Log.w("PolicyEnforcer", "No permission to set password policy", e)
+            Log.w(TAG, "No permission to set password policy", e)
         }
     }
 
-    /** Restrict background processes */
-    private fun restrictBackground processes() {
-        try {
-            // Restrict app background activity
-            dpm.setPermittedActivity(adminComponent, ComponentName(ctx, "."), false)
-            Log.d("PolicyEnforcer", "Background processes restricted")
-        } catch (e: SecurityException) {
-            Log.w("PolicyEnforcer", "No permission to restrict background processes", e)
-        }
+    companion object {
+        private const val TAG = "PolicyEnforcer"
     }
 }

@@ -3,63 +3,77 @@ package com.aman.mdm.agent.policy
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
-import android.os.PowerManager
 import android.util.Log
 
 /**
- * CommandExecutor handles real DevicePolicyManager actions:
+ * Handles real DevicePolicyManager actions:
  * LOCK, REBOOT, SYNC_POLICY, WIPE
  */
-class CommandExecutor(private val dpm: DevicePolicyManager,
-                      private val adminComponent: ComponentName) {
+class CommandExecutor(
+    private val context: Context,
+    private val dpm: DevicePolicyManager,
+    private val adminComponent: ComponentName
+) {
 
     /** Lock the screen immediately */
-    fun lockNow() {
-        try {
+    fun lockNow(): Boolean {
+        return try {
             dpm.lockNow()
-            Log.i("CommandExecutor", "Screen locked immediately")
+            Log.i(TAG, "Screen locked immediately")
+            true
         } catch (e: SecurityException) {
-            Log.e("CommandExecutor", "No permission to lock screen", e)
+            Log.e(TAG, "No permission to lock screen", e)
+            false
         } catch (e: Exception) {
-            Log.e("CommandExecutor", "Failed to lock screen", e)
+            Log.e(TAG, "Failed to lock screen", e)
+            false
         }
     }
 
-    /** Reboot the device (requires Device Owner) */
-    fun reboot() {
-        try {
-            val powerMgr = PowerManager.from(dpm.context)
-                ?: throw IllegalStateException("PowerManager not available")
-            powerMgr.reboot(null, null, 0)
-            Log.i("CommandExecutor", "Reboot command issued")
+    /** Reboot the device (requires Device Owner, API 24+) */
+    fun reboot(): Boolean {
+        return try {
+            dpm.reboot(adminComponent)
+            Log.i(TAG, "Reboot command issued")
+            true
         } catch (e: SecurityException) {
-            Log.e("CommandExecutor", "No permission to reboot device", e)
+            Log.e(TAG, "No permission to reboot device", e)
+            false
         } catch (e: Exception) {
-            Log.e("CommandExecutor", "Failed to reboot device", e)
+            Log.e(TAG, "Failed to reboot device", e)
+            false
         }
     }
 
-    /** Sync policy - re-apply the current policy payload */
-    fun syncPolicy(payload: Map<String, Any?>) {
-        try {
-            val enforcer = PolicyEnforcer(dpm.context, dpm, adminComponent)
-            enforcer.applyPolicy(payload)
-            Log.i("CommandExecutor", "Policy synced and applied")
+    /** Re-apply the current policy payload */
+    fun syncPolicy(payload: Map<String, Any?>, version: Int? = null): Boolean {
+        return try {
+            val enforcer = PolicyEnforcer(context, dpm, adminComponent)
+            enforcer.applyPolicy(payload, version)
+            Log.i(TAG, "Policy synced and applied")
+            true
         } catch (e: Exception) {
-            Log.e("CommandExecutor", "Failed to sync policy", e)
+            Log.e(TAG, "Failed to sync policy", e)
+            false
         }
     }
 
     /** Wipe the device (factory reset via DPC) */
-    fun wipeData() {
-        try {
-            dpm.wipeData()
-            Log.i("CommandExecutor", "Device wipe initiated")
+    fun wipeData(): Boolean {
+        return try {
+            dpm.wipeData(0)
+            Log.i(TAG, "Device wipe initiated")
+            true
         } catch (e: SecurityException) {
-            Log.e("CommandExecutor", "No permission to wipe data", e)
+            Log.e(TAG, "No permission to wipe data", e)
+            false
         } catch (e: Exception) {
-            Log.e("CommandExecutor", "Failed to wipe device", e)
+            Log.e(TAG, "Failed to wipe device", e)
+            false
         }
+    }
+
+    companion object {
+        private const val TAG = "CommandExecutor"
     }
 }

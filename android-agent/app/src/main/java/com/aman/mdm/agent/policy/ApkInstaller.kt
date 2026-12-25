@@ -1,112 +1,104 @@
 package com.aman.mdm.agent.policy
 
-import android.content.ComponentName
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
-import android.net.Uri
-import android.os.AsyncTask
 import android.util.Log
-import com.aman.mdm.agent.network.MdmApiClient.ApiResponse
 import com.aman.mdm.agent.storage.SecureStorage
-import okhttp3.*
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.io.IOException
 import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
 
 /**
- * ApkInstaller handles HTTPS download of APKs with strict SHA-256 verification
- * before invoking silent PackageInstaller install.
- * Only installs apps that are mandatory or approved by the current policy.
+ * Downloads APKs over HTTPS, verifies lowercase SHA-256 digest strictly,
+ * and invokes silent PackageInstaller installation (requires Device Owner).
  */
-class ApkInstaller(private val ctx: Context, private val dpm: DevicePolicyManager,
-                   private val adminComponent: ComponentName) {
+class ApkInstaller(private val context: Context) {
 
-    private val storage = SecureStorage()
-    private val apiClient = MdmApiClient(ctx)
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .build()
 
-    /** Install an APK from a download URL with SHA-256 verification. */
-    suspend fun installFromUrl(downloadUrl: String, expectedSha256: String): Boolean {
-        // Download the APK
-        Log.i("ApkInstaller", "Starting download from: $downloadUrl")
+    fun installFromUrl(apkUrl: String, expectedSha256: String): Boolean {
+        if (!apkUrl.startsWith("https://", ignoreCase = true)) {
+            Log.e(TAG, "Refusing non-HTTPS APK URL: $apkUrl")
+            return false
+        }
 
-        val request = Request.Builder()
-            .url(downloadUrl)
-            .addHeader("Authorization", "Bearer ${storage.getDeviceToken(ctx)}")
-            .build()
+        val normalizedExpected = expectedSha256.trim().lowercase()
+        if (normalizedExpected.length != 64) {
+            Log.e(TAG, "Invalid expected SHA-256 digest length")
+            return false
+        }
+
+        val reqBuilder = Request.Builder().url(apkUrl)
+        SecureStorage.getDeviceToken(context)?.let { token ->
+            reqBuilder.addHeader("Authorization", "Bearer $token")
+        }
 
         return try {
-            val response = apiClient.okHttpClient.newCall(request).execute()
-            if (!response.isSuccessful) {
-                Log.e("ApkInstaller", "Download failed: ${response.code}")
-                return false
+            client.newCall(reqBuilder.build()).execute().use { response ->
+                if (!response.isSuccessful) {
+                    Log.e(TAG, "APK download failed with HTTP ${response.code}")
+                    return false
+                }
+                val bytes = response.body?.bytes() ?: return false
+                installFromBytes(bytes, normalizedExpected)
             }
-
-            val apkBytes = response.bytes()
-            val actualSha256 = sha256Bytes(apkBytes)
-
-            if (actualSha256 != expectedSha256) {
-                Log.e("ApkInstaller", "SHA-256 mismatch: expected=$expectedSha256, actual=$actualSha256")
-                return false
-            }
-
-            // Silent installation via PackageInstaller
-            return installSilently(apkBytes)
         } catch (e: IOException) {
-            Log.e("ApkInstaller", "IO error during download", e)
-            return false
-        } catch (e: NoSuchAlgorithmException e) {
-            Log.e("ApkInstaller", "SHA-256 algorithm unavailable", e)
-            return false
+            Log.e(TAG, "Network error while downloading APK", e)
+            false
         } catch (e: Exception) {
-            Log.e("ApkInstaller", "Unexpected error during install", e)
+            Log.e(TAG, "Unexpected error while installing APK", e)
+            false
+        }
+    }
+
+    fun installFromBytes(apkBytes: ByteArray, expectedSha256: String): Boolean {
+        val actualSha256 = sha256Hex(apkBytes)
+        val normalizedExpected = expectedSha256.trim().lowercase()
+        if (actualSha256 != normalizedExpected) {
+            Log.e(TAG, "SHA-256 mismatch: expected=$normalizedExpected actual=$actualSha256")
             return false
         }
+
+        return try {
+            val installer = context.packageManager.packageInstaller
+            val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+            val sessionId = installer.createSession(params)
+            installer.openSession(sessionId).use { session ->
+                session.openWrite("base.apk", 0, apkBytes.size.toLong()).use { out ->
+                    out.write(apkBytes)
+                    session.fsync(out)
+                }
+                val intent = Intent(ACTION_INSTALL_RESULT).setPackage(context.packageName)
+                val pendingIntent = PendingIntent.getBroadcast(
+                    context,
+                    sessionId,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                session.commit(pendingIntent.intentSender)
+            }
+            Log.i(TAG, "Silent APK install session committed (sha256=$actualSha256)")
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "PackageInstaller commit failed", e)
+            false
+        }
     }
 
-    /** Install from already-downloaded bytes with SHA-256 verification. */
-    suspend fun installFromBytes(apkBytes: ByteArray, expectedSha256: String): Boolean {
-        val actualSha256 = sha256Bytes(apkBytes)
-
-        if (actualSha256 != expectedSha256) {
-            Log.e("ApkInstaller", "SHA-256 mismatch: expected=$expectedSha256, actual=$actualSha256")
-            return false
-        }
-
-        return installSilently(apkBytes)
+    private fun sha256Hex(bytes: ByteArray): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+        return digest.joinToString("") { "%02x".format(it) }
     }
 
-    private fun sha256Bytes(data: ByteArray): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        val hash = digest.digest(data)
-        return hash.joinToString("") { "%02x".it }
-    }
-
-    private suspend fun installSilently(apkBytes: ByteArray) {
-        val installer = ctx.packageManager
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            type = "application/vnd.android.package-archive"
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION
-        }
-
-        // Write APK to cache temp file and install
-        val cacheDir = ctx.cacheDir
-        val tempFile = java.io.File(cacheDir, "temp_install.apk")
-        tempFile.writeBytes(apkBytes)
-
-        // Use PackageInstaller for silent install (Device Owner required)
-        val packageInstaller = ctx.getSystemService(Context.PACKAGE_INSTALLER_SERVICE) as PackageInstaller
-        val params = PackageInstaller.SessionParams(
-            PackageInstaller.SessionParams.MODE_FULL_INSTALL
-        ).apply {
-            setTitle("MDM App Installation")
-            setInstallerPackage(adminComponent.flattenToString())
-        }
-
-        val sessionId = packageInstaller.addSession(params)
-        val session = packageInstaller.openSession(sessionId)
-        session.setIntent(intent)
-        session.finish(PackageInstaller.Session.FINISH_SUCCESS)
-
-        Log.i("ApkInstaller", "Silent installation session started: $sessionId")
+    companion object {
+        private const val TAG = "ApkInstaller"
+        const val ACTION_INSTALL_RESULT = "com.aman.mdm.agent.ACTION_INSTALL_RESULT"
     }
 }
