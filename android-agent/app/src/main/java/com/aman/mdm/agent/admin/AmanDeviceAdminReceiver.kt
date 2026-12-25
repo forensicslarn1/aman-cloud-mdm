@@ -5,7 +5,6 @@ import android.app.admin.DevicePolicyManager
 import android.content.Context
 import android.content.Intent
 import android.util.Log
-import androidx.core.content.ContextCompat
 
 /**
  * Device Owner administration receiver.
@@ -18,14 +17,13 @@ class AmanDeviceAdminReceiver : DeviceAdminReceiver() {
 
     override fun onEnabled(context: Context, intent: Intent) {
         super.onEnabled(context, intent)
-        appContext = context
+        appContext = context.applicationContext
         dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
         Log.i("AmanDPC", "Device Admin enabled - Device Owner active")
     }
 
     override fun onDisableRequested(context: Context, intent: Intent): CharSequence {
-        // Prevent disabling the device admin when Device Owner is active
-        return null
+        return "Disabling Aman MDM administrator is restricted while Device Owner is active."
     }
 
     override fun onDisabled(context: Context, intent: Intent) {
@@ -35,7 +33,8 @@ class AmanDeviceAdminReceiver : DeviceAdminReceiver() {
 
     /** Check if Device Owner is active */
     fun isDeviceOwnerActive(): Boolean {
-        return dpm.isAdminActive(appContext.getPackageName())
+        if (!::dpm.isInitialized || !::appContext.isInitialized) return false
+        return dpm.isDeviceOwnerApp(appContext.packageName)
     }
 
     /** Get the DevicePolicyManager instance */

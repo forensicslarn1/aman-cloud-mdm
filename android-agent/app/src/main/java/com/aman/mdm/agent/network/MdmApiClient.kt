@@ -1,28 +1,117 @@
 package com.aman.mdm.agent.network
 
+import android.content.Context
+import android.net.Uri
 import com.aman.mdm.agent.storage.SecureStorage
-import okhttp3.*
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.logging.HttpLoggingInterceptor
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.IOException
-import java.security.MessageDigest
-import java.security.NoSuchAlgorithmException
-import javax.crypto.Mac
-import javax.crypto.spec.SecretKeySpec
+import java.util.concurrent.TimeUnit
+
+sealed class ApiResponse<out T> {
+    data class Success<T>(val data: T, val statusCode: Int = 200) : ApiResponse<T>()
+    data class Error(
+        val statusCode: Int,
+        val message: String,
+        val errorBody: String? = null
+    ) : ApiResponse<Nothing>()
+}
+
+data class EnrollResponse(
+    val deviceId: String,
+    val deviceToken: String,
+    val status: String,
+    val enrolledAt: String?,
+    val policyId: String?
+)
+
+data class SyncPolicy(
+    val id: String,
+    val name: String,
+    val version: Int,
+    val payload: Map<String, Any?>,
+    val isActive: Boolean,
+    val updatedAt: String
+)
+
+data class SyncCommand(
+    val id: String,
+    val commandType: String,
+    val payload: Map<String, Any?>,
+    val status: String,
+    val issuedAt: String,
+    val deliveredAt: String?,
+    val expiresAt: String?
+)
+
+data class SyncResponse(
+    val serverTime: String,
+    val deviceId: String,
+    val policy: SyncPolicy?,
+    val commands: List<SyncCommand>
+)
+
+data class CommandResult(
+    val commandId: String,
+    val status: String,
+    val result: Map<String, Any?>? = null,
+    val errorMessage: String? = null
+)
+
+data class CommandOutcome(
+    val commandId: String,
+    val outcome: String,
+    val status: String?
+)
+
+data class ReportResponse(
+    val reportId: String,
+    val reportedAt: String,
+    val deviceId: String,
+    val commandOutcomes: List<CommandOutcome>
+)
+
+data class AppsManifestApp(
+    val id: String,
+    val packageName: String,
+    val displayName: String,
+    val versionName: String,
+    val versionCode: Int,
+    val downloadUrl: String,
+    val sha256: String,
+    val sizeBytes: Long?,
+    val isMandatory: Boolean,
+    val minApiLevel: Int?,
+    val releaseNotes: String?
+)
+
+data class AppsManifestResponse(
+    val generatedAt: String,
+    val deviceId: String,
+    val apps: List<AppsManifestApp>
+)
 
 /**
- * OkHttp-based API client that calls Supabase Edge Functions.
- * Endpoints:
- *   - POST /functions/v1/device-enroll
- *   - GET/POST /functions/v1/device-sync
- *   - POST /functions/v1/device-report
- *   - GET /functions/v1/apps-manifest
+ * OkHttp-based API client connected to Supabase Edge Functions:
+ * - POST /functions/v1/device-enroll
+ * - GET  /functions/v1/device-sync
+ * - POST /functions/v1/device-report
+ * - GET  /functions/v1/apps-manifest
  */
 class MdmApiClient(private val context: Context) {
 
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val okHttpClient: OkHttpClient = buildOkHttpClient()
-    private val storage = SecureStorage()
 
     private val baseUrl: String
-        get() = storage.getServerUrl(context) ?: throw IllegalStateException("Server URL not configured. Call setServerUrl first.")
+        get() = (SecureStorage.getServerUrl(context)
+            ?: throw IllegalStateException("Server URL not configured. Call initialize() first."))
+            .trimEnd('/')
 
     private fun buildOkHttpClient(): OkHttpClient {
         val loggingInterceptor = HttpLoggingInterceptor().apply {
@@ -36,52 +125,55 @@ class MdmApiClient(private val context: Context) {
             .build()
     }
 
-    /** Set the server URL and device token in secure storage. */
     fun initialize(serverUrl: String, deviceToken: String) {
-        storage.setServerUrl(context, serverUrl)
-        storage.setDeviceToken(context, deviceToken)
+        SecureStorage.setServerUrl(context, serverUrl.trimEnd('/'))
+        SecureStorage.setDeviceToken(context, deviceToken)
     }
 
-    /** Enroll device with enrollment token. */
-    suspend fun enroll(enrollmentToken: String, externalId: String? = null,
-                      displayName: String? = null, manufacturer: String? = null,
-                      model: String? = null, serialNumber: String? = null,
-                      androidVersion: String? = null, agentVersion: String? = null,
-                      apiLevel: Int = 35): ApiResponse<EnrollResponse> {
-
-        val body = buildEnrollBody(
-            enrollmentToken, externalId, displayName, manufacturer, model,
-            serialNumber, androidVersion, agentVersion, apiLevel
-        )
+    fun enroll(
+        enrollmentToken: String,
+        externalId: String? = null,
+        displayName: String? = null,
+        manufacturer: String? = null,
+        model: String? = null,
+        serialNumber: String? = null,
+        androidVersion: String? = null,
+        agentVersion: String? = null,
+        apiLevel: Int = 35
+    ): ApiResponse<EnrollResponse> {
+        val jsonBody = JSONObject().apply {
+            put("enrollment_token", enrollmentToken)
+            externalId?.let { put("external_id", it) }
+            displayName?.let { put("display_name", it) }
+            manufacturer?.let { put("manufacturer", it) }
+            model?.let { put("model", it) }
+            serialNumber?.let { put("serial_number", it) }
+            androidVersion?.let { put("android_version", it) }
+            agentVersion?.let { put("agent_version", it) }
+            put("api_level", apiLevel)
+        }
 
         val request = Request.Builder()
             .url("$baseUrl/functions/v1/device-enroll")
-            .post(body)
+            .post(jsonBody.toString().toRequestBody(jsonMediaType))
             .addHeader("Content-Type", "application/json")
             .build()
 
-        return try {
-            val response = okHttpClient.newCall(request).execute()
-            if (!response.isSuccessful) {
-                return ApiResponse.error(
-                    response.code,
-                    response.message ?: "Unknown error",
-                    response.body?.string() ?: "No response body"
-                )
-            }
-            val json = response.body?.string()
-            ApiResponse.success(parseEnrollResponse(json))
-        } catch (e: IOException) {
-            ApiResponse.error(-1, e.message ?: "Network error", null)
-        } catch (e: Exception) {
-            ApiResponse.error(-1, e.message ?: "Unexpected error", null)
+        return executeJson(request) { json ->
+            val obj = JSONObject(json)
+            EnrollResponse(
+                deviceId = obj.getString("device_id"),
+                deviceToken = obj.getString("device_token"),
+                status = obj.optString("status", "active"),
+                enrolledAt = obj.optStringOrNull("enrolled_at"),
+                policyId = obj.optStringOrNull("policy_id")
+            )
         }
     }
 
-    /** Fetch policy and pending commands. */
-    suspend fun sync(): ApiResponse<SyncResponse> {
-        val deviceToken = storage.getDeviceToken(context)
-            ?: throw IllegalStateException("Device token not found in storage")
+    fun sync(): ApiResponse<SyncResponse> {
+        val deviceToken = SecureStorage.getDeviceToken(context)
+            ?: return ApiResponse.Error(401, "Device token not found in storage")
 
         val request = Request.Builder()
             .url("$baseUrl/functions/v1/device-sync")
@@ -90,367 +182,227 @@ class MdmApiClient(private val context: Context) {
             .addHeader("X-Device-Token", deviceToken)
             .build()
 
-        return try {
-            val response = okHttpClient.newCall(request).execute()
-            if (!response.isSuccessful) {
-                val errorBody = response.body?.string() ?: "No response body"
-                return ApiResponse.error(response.code, response.message ?: "Unknown error", errorBody)
+        return executeJson(request) { json ->
+            val obj = JSONObject(json)
+            val policyObj = obj.optJSONObject("policy")
+            val policy = policyObj?.let {
+                SyncPolicy(
+                    id = it.getString("id"),
+                    name = it.optString("name", ""),
+                    version = it.optInt("version", 0),
+                    payload = jsonObjectToMap(it.optJSONObject("payload")),
+                    isActive = it.optBoolean("is_active", true),
+                    updatedAt = it.optString("updated_at", "")
+                )
             }
-            val json = response.body?.string()
-            ApiResponse.success(parseSyncResponse(json))
-        } catch (e: IOException) {
-            ApiResponse.error(-1, e.message ?: "Network error", null)
-        } catch (e: Exception) {
-            ApiResponse.error(-1, e.message ?: "Unexpected error", null)
+
+            val commandsArr = obj.optJSONArray("commands") ?: JSONArray()
+            val commands = buildList {
+                for (i in 0 until commandsArr.length()) {
+                    val c = commandsArr.optJSONObject(i) ?: continue
+                    add(
+                        SyncCommand(
+                            id = c.getString("id"),
+                            commandType = c.optString("command_type", ""),
+                            payload = jsonObjectToMap(c.optJSONObject("payload")),
+                            status = c.optString("status", ""),
+                            issuedAt = c.optString("issued_at", ""),
+                            deliveredAt = c.optStringOrNull("delivered_at"),
+                            expiresAt = c.optStringOrNull("expires_at")
+                        )
+                    )
+                }
+            }
+
+            SyncResponse(
+                serverTime = obj.optString("server_time", ""),
+                deviceId = obj.optString("device_id", ""),
+                policy = policy,
+                commands = commands
+            )
         }
     }
 
-    /** Report device state and command results. */
-    suspend fun report(
+    fun report(
         batteryLevel: Int,
         isCharging: Boolean,
         androidVersion: String?,
         apiLevel: Int,
         agentVersion: String?,
         appliedPolicyVersion: Int,
-        commandResults: List<CommandResult>
+        commandResults: List<CommandResult> = emptyList()
     ): ApiResponse<ReportResponse> {
-        val deviceToken = storage.getDeviceToken(context)
-            ?: throw IllegalStateException("Device token not found in storage")
+        val deviceToken = SecureStorage.getDeviceToken(context)
+            ?: return ApiResponse.Error(401, "Device token not found in storage")
 
-        val body = buildReportBody(
-            batteryLevel, isCharging, androidVersion, apiLevel,
-            agentVersion, appliedPolicyVersion, commandResults
-        )
+        val resultsArr = JSONArray().apply {
+            commandResults.forEach { res ->
+                put(JSONObject().apply {
+                    put("command_id", res.commandId)
+                    put("status", res.status)
+                    res.result?.let { put("result", JSONObject(it)) }
+                    res.errorMessage?.let { put("error_message", it) }
+                })
+            }
+        }
+
+        val jsonBody = JSONObject().apply {
+            put("battery_level", batteryLevel)
+            put("is_charging", isCharging)
+            androidVersion?.let { put("android_version", it) }
+            put("api_level", apiLevel)
+            agentVersion?.let { put("agent_version", it) }
+            put("applied_policy_version", appliedPolicyVersion)
+            put("command_results", resultsArr)
+        }
 
         val request = Request.Builder()
             .url("$baseUrl/functions/v1/device-report")
-            .post(RequestBody.create(body, MediaType.get("application/json")))
+            .post(jsonBody.toString().toRequestBody(jsonMediaType))
             .addHeader("Authorization", "Bearer $deviceToken")
             .addHeader("X-Device-Token", deviceToken)
             .build()
 
-        return try {
-            val response = okHttpClient.newCall(request).execute()
-            if (!response.isSuccessful) {
-                val errorBody = response.body?.string() ?: "No response body"
-                return ApiResponse.error(response.code, response.message ?: "Unknown error", errorBody)
+        return executeJson(request) { json ->
+            val obj = JSONObject(json)
+            val outcomesArr = obj.optJSONArray("command_outcomes") ?: JSONArray()
+            val outcomes = buildList {
+                for (i in 0 until outcomesArr.length()) {
+                    val o = outcomesArr.optJSONObject(i) ?: continue
+                    add(
+                        CommandOutcome(
+                            commandId = o.optString("command_id", ""),
+                            outcome = o.optString("outcome", ""),
+                            status = o.optStringOrNull("status")
+                        )
+                    )
+                }
             }
-            val json = response.body?.string()
-            ApiResponse.success(parseReportResponse(json))
-        } catch (e: IOException) {
-            ApiResponse.error(-1, e.message ?: "Network error", null)
-        } catch (e: Exception) {
-            ApiResponse.error(-1, e.message ?: "Unexpected error", null)
+
+            ReportResponse(
+                reportId = obj.optString("report_id", ""),
+                reportedAt = obj.optString("reported_at", ""),
+                deviceId = obj.optString("device_id", ""),
+                commandOutcomes = outcomes
+            )
         }
     }
 
-    /** Fetch app manifest with SHA-256 verification data. */
-    suspend fun fetchAppsManifest(
+    fun fetchAppsManifest(
         packageName: String? = null,
         allVersions: Boolean = false,
         apiLevel: Int = 35
     ): ApiResponse<AppsManifestResponse> {
-        val deviceToken = storage.getDeviceToken(context)
-            ?: throw IllegalStateException("Device token not found in storage")
+        val deviceToken = SecureStorage.getDeviceToken(context)
+            ?: return ApiResponse.Error(401, "Device token not found in storage")
 
-        val builder = Uri.Builder()
-            .scheme("https")
-            .encodedHost("$baseUrl/functions/v1/apps-manifest")
-            .addQueryParameter("api_level", apiLevel.toString())
+        val uriBuilder = Uri.parse("$baseUrl/functions/v1/apps-manifest")
+            .buildUpon()
+            .appendQueryParameter("api_level", apiLevel.toString())
 
-        if (packageName != null) {
-            builder.queryParameter("package_name", packageName)
+        if (!packageName.isNullOrBlank()) {
+            uriBuilder.appendQueryParameter("package_name", packageName)
         }
         if (allVersions) {
-            builder.queryParameter("all_versions", "true")
+            uriBuilder.appendQueryParameter("all_versions", "true")
         }
 
         val request = Request.Builder()
-            .url(builder.build().toString())
+            .url(uriBuilder.build().toString())
             .get()
             .addHeader("Authorization", "Bearer $deviceToken")
             .addHeader("X-Device-Token", deviceToken)
             .build()
 
+        return executeJson(request) { json ->
+            val obj = JSONObject(json)
+            val appsArr = obj.optJSONArray("apps") ?: JSONArray()
+            val apps = buildList {
+                for (i in 0 until appsArr.length()) {
+                    val a = appsArr.optJSONObject(i) ?: continue
+                    add(
+                        AppsManifestApp(
+                            id = a.optString("id", ""),
+                            packageName = a.optString("package_name", ""),
+                            displayName = a.optString("display_name", ""),
+                            versionName = a.optString("version_name", ""),
+                            versionCode = a.optInt("version_code", 0),
+                            downloadUrl = a.optString("download_url", ""),
+                            sha256 = a.optString("sha256", ""),
+                            sizeBytes = if (a.has("size_bytes") && !a.isNull("size_bytes")) a.optLong("size_bytes") else null,
+                            isMandatory = a.optBoolean("is_mandatory", false),
+                            minApiLevel = if (a.has("min_api_level") && !a.isNull("min_api_level")) a.optInt("min_api_level") else null,
+                            releaseNotes = a.optStringOrNull("release_notes")
+                        )
+                    )
+                }
+            }
+
+            AppsManifestResponse(
+                generatedAt = obj.optString("generated_at", ""),
+                deviceId = obj.optString("device_id", ""),
+                apps = apps
+            )
+        }
+    }
+
+    private fun <T> executeJson(request: Request, parser: (String) -> T): ApiResponse<T> {
         return try {
-            val response = okHttpClient.newCall(request).execute()
-            if (!response.isSuccessful) {
-                val errorBody = response.body?.string() ?: "No response body"
-                return ApiResponse.error(response.code, response.message ?: "Unknown error", errorBody)
+            okHttpClient.newCall(request).execute().use { response ->
+                val bodyStr = response.body?.string()
+                if (!response.isSuccessful) {
+                    return ApiResponse.Error(
+                        statusCode = response.code,
+                        message = response.message.ifBlank { "HTTP ${response.code}" },
+                        errorBody = bodyStr
+                    )
+                }
+                if (bodyStr.isNullOrBlank()) {
+                    return ApiResponse.Error(response.code, "Empty response body")
+                }
+                ApiResponse.Success(parser(bodyStr), response.code)
             }
-            val json = response.body?.string()
-            ApiResponse.success(parseAppsManifestResponse(json))
         } catch (e: IOException) {
-            ApiResponse.error(-1, e.message ?: "Network error", null)
+            ApiResponse.Error(-1, e.message ?: "Network error")
         } catch (e: Exception) {
-            ApiResponse.error(-1, e.message ?: "Unexpected error", null)
+            ApiResponse.Error(-1, e.message ?: "Unexpected error")
         }
     }
 
-    /** Install an APK with SHA-256 verification. */
-    suspend fun installApk(apkUrl: String, expectedSha256: String): Boolean {
-        val deviceToken = storage.getDeviceToken(context)
-            ?: throw IllegalStateException("Device token not found in storage")
+    private fun JSONObject.optStringOrNull(key: String): String? {
+        return if (has(key) && !isNull(key)) optString(key) else null
+    }
 
-        val request = Request.Builder()
-            .url(apkUrl)
-            .header("Authorization", "Bearer $deviceToken")
-            .build()
-
-        try {
-            val response = okHttpClient.newCall(request).execute()
-            if (!response.isSuccessful) {
-                Log.e("MdmApiClient", "Failed to download APK: ${response.code}")
-                return false
+    private fun jsonObjectToMap(obj: JSONObject?): Map<String, Any?> {
+        if (obj == null) return emptyMap()
+        val map = mutableMapOf<String, Any?>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val value = obj.get(key)
+            map[key] = when (value) {
+                JSONObject.NULL -> null
+                is JSONObject -> jsonObjectToMap(value)
+                is JSONArray -> jsonArrayToList(value)
+                else -> value
             }
+        }
+        return map
+    }
 
-            val apkBytes = response.bytes()
-            val actualSha256 = sha256Hex(java.lang.String(apkBytes)) let {
-                // Wait, this is wrong - need to hash the bytes, not the string
-            }
-
-            // Actually let me fix this - compute SHA-256 from bytes
-            val digest = MessageDigest.getInstance("SHA-256")
-            digest.update(apkBytes)
-            val actualSha256 = digest.digest().joinToString("") { "%02x".it }
-
-            if (actualSha256 != expectedSha256) {
-                Log.e("MdmApiClient", "SHA-256 mismatch: expected=$expectedSha256, actual=$actualSha256")
-                return false
-            }
-
-            // Silently install via PackageInstaller
-            val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(
-                    android.net.Uri.fromFile(java.io.File(apkUrl)),
-                    "application/vnd.android.package-archive"
+    private fun jsonArrayToList(arr: JSONArray): List<Any?> {
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val value = arr.get(i)
+                add(
+                    when (value) {
+                        JSONObject.NULL -> null
+                        is JSONObject -> jsonObjectToMap(value)
+                        is JSONArray -> jsonArrayToList(value)
+                        else -> value
+                    }
                 )
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                flags = flags or Intent.FLAG_GRANT_READ_URI_PERMISSION
             }
-
-            context.startActivity(installIntent)
-            return true
-
-        } catch (e: IOException) {
-            Log.e("MdmApiClient", "Failed to install APK", e)
-            return false
-        } catch (e: NoSuchAlgorithmException e) {
-            Log.e("MdmApiClient", "SHA-256 algorithm not available", e)
-            return false
         }
-    }
-
-    private data class EnrollBody(
-        val enrollment_token: String,
-        val external_id: String?,
-        val display_name: String?,
-        val manufacturer: String?,
-        val model: String?,
-        val serial_number: String?,
-        val android_version: String?,
-        val agent_version: String?,
-        val api_level: Int
-    )
-
-    private data class EnrollResponse(
-        val device_id: String,
-        val device_token: String,
-        val status: String,
-        val enrolled_at: String?,
-        val policy_id: String?
-    )
-
-    private data class SyncResponse(
-        val server_time: String,
-        val device_id: String,
-        val policy: SyncPolicy?,
-        val commands: List<SyncCommand>
-    )
-
-    private data class SyncPolicy(
-        val id: String,
-        val name: String,
-        val version: Int,
-        val payload: Map<String, Any?>,
-        val isActive: Boolean,
-        val updatedAt: String
-    )
-
-    private data class SyncCommand(
-        val id: String,
-        val commandType: String,
-        val payload: Map<String, Any?>,
-        val status: String,
-        val issuedAt: String,
-        val deliveredAt: String?,
-        val expiresAt: String?
-    )
-
-    private data class ReportResponse(
-        val reportId: String,
-        val reportedAt: String,
-        val deviceId: String,
-        val commandOutcomes: List<CommandOutcome>
-    )
-
-    private data class CommandOutcome(
-        val commandId: String,
-        val outcome: String,
-        val status: String?
-    )
-
-    private data class AppsManifestResponse(
-        val generatedAt: String,
-        val deviceId: String,
-        val apps: List<AppsManifestApp>
-    )
-
-    private data class AppsManifestApp(
-        val id: String,
-        val packageName: String,
-        val displayName: String,
-        val versionName: String,
-        val versionCode: Int,
-        val downloadUrl: String,
-        val sha256: String,
-        val sizeBytes: Int?,
-        val isMandatory: Boolean,
-        val minApiLevel: Int?,
-        val releaseNotes: String?
-    )
-
-    private data class CommandResult(
-        val commandId: String,
-        val status: String,
-        val result: Map<String, Any?>?,
-        val errorMessage: String?
-    )
-
-    private fun buildEnrollBody(
-        enrollmentToken: String, externalId: String?, displayName: String?,
-        manufacturer: String?, model: String?, serialNumber: String?,
-        androidVersion: String?, agentVersion: String?, apiLevel: Int
-    ): Request.Body {
-        val map = mutableMapOf(
-            "enrollment_token" -> enrollmentToken
-        )
-        externalId?.let { map["external_id"] = it }
-        displayName?.let { map["display_name"] = it }
-        manufacturer?.let { map["manufacturer"] = it }
-        model?.let { map["model"] = it }
-        serialNumber?.let { map["serial_number"] = it }
-        androidVersion?.let { map["android_version"] = it }
-        agentVersion?.let { map["agent_version"] = it }
-        map["api_level"] = apiLevel
-
-        return RequestBody.create(
-            map.toString().replace("=", "=").trimStart().trimEnd().encodeToString().encode("UTF-8"),
-            MediaType.get("application/json")
-        )
-    }
-
-    private fun parseEnrollResponse(json: String?): EnrollResponse {
-        // Simple JSON parsing - in production use Gson/GSON
-        return EnrollResponse(
-            device_id = extractJsonString(json, "device_id")!!,
-            device_token = extractJsonString(json, "device_token")!!,
-            status = extractJsonString(json, "status")!!,
-            enrolledAt = extractJsonString(json, "enrolled_at"),
-            policyId = extractJsonString(json, "policy_id")
-        )
-    }
-
-    private fun parseSyncResponse(json: String?): SyncResponse {
-        return SyncResponse(
-            serverTime = extractJsonString(json, "server_time")!!,
-            deviceId = extractJsonString(json, "device_id")!!,
-            policy = SyncPolicy(
-                id = extractJsonString(json, "policy.id")!!,
-                name = extractJsonString(json, "policy.name")!!,
-                version = extractIntFromJson(json, "policy.version")!!,
-                payload = extractJsonObject(json, "policy.payload") ?: emptyMap(),
-                isActive = extractBooleanFromJson(json, "policy.is_active")!!,
-                updatedAt = extractJsonString(json, "policy.updated_at")!!
-            ),
-            commands = emptyList() // Would parse array in production
-        )
-    }
-
-    private fun parseReportResponse(json: String?): ReportResponse {
-        return ReportResponse(
-            reportId = extractJsonString(json, "report_id")!!,
-            reportedAt = extractJsonString(json, "reported_at")!!,
-            deviceId = extractJsonString(json, "device_id")!!,
-            commandOutcomes = emptyList() // Would parse array in production
-        )
-    }
-
-    private fun parseAppsManifestResponse(json: String?): AppsManifestResponse {
-        return AppsManifestResponse(
-            generatedAt = extractJsonString(json, "generated_at")!!,
-            deviceId = extractJsonString(json, "device_id")!!,
-            apps = emptyList() // Would parse array in production
-        )
-    }
-
-    private fun sha256Hex(input: String): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        val hash = digest.digest(input.toByteArray(Charsets.UTF_8))
-        return hash.joinToString("") { "%02x".it }
-    }
-
-    // Simple JSON helpers (consider adding Gson in production)
-    private fun extractJsonString(json: String?, path: String): String? {
-        // Very basic extraction - for production, add Gson
-        return null
-    }
-
-    private fun extractJsonString(json: String?, path: String): String {
-        return json?.take { "\"$path\"" toString() }?.let { idx ->
-            val start = idx + "\"$path\"".length + 2
-            val end = it.indexOf('"', start)
-            it.substring(start, end)
-        } ?: throw IllegalArgumentException("Field not found: $path")
-    }
-
-    private fun extractJsonObject(json: String?, path: String): Map<String, Any?>? {
-        return null
-    }
-
-    private fun extractIntFromJson(json: String?, path: String): Int? {
-        return null
-    }
-
-    private fun extractBooleanFromJson(json: String?, path: String): Boolean? {
-        return null
-    }
-
-    private data class ApiResponseSuccess<T>(
-        val data: T,
-        val statusCode: Int = 200
-    )
-
-    private data class ApiResponseError(
-        val error: String?,
-        val message: String?,
-        val statusCode: Int
-    )
-
-    private inline fun <T> ApiResponse.success(data: T): ApiResponseSuccess<T> {
-        return ApiResponseSuccess(data = data)
-    }
-
-    inline fun <T> ApiResponse.error(
-        statusCode: Int,
-        message: String?,
-        error: String?
-    ): ApiResponseSuccess<T> {
-        // Return success with error info; caller should check status
-        return ApiResponseSuccess(
-            data = throw IllegalStateException("API error $statusCode: ${message ?: error ?: "unknown"}") as T,
-            statusCode = statusCode
-        )
     }
 }
