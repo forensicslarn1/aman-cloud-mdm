@@ -41,4 +41,5 @@
     <color name="mdm_light_background">#F8FAFC</color>
     <color name="mdm_light_on_background">#0F172A</color>
     <color name="mdm_accent_blue">#3B82F6</color>
+    <string name="enroll">enroll</string>
 </resources>
